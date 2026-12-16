@@ -1,0 +1,341 @@
+---
+title: "Geospatial and Statistical Analysis of Colorado Winter Wheat Yields: 2025"
+author: "Caleb Clancy"
+date: "2026-12-16"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+    number_sections: true
+    code_folding: hide
+    fig_caption: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 10,
+  fig.height = 6,
+  dpi = 300
+)
+
+library(tidyverse)
+library(sf)
+library(tigris)
+library(viridis)
+library(plotly)
+library(DT)
+library(knitr)
+library(kableExtra)
+
+options(tigris_use_cache = TRUE)
+```
+
+# Introduction
+
+Winter wheat is an important agricultural crop in Colorado, contributing to agricultural production and rural economies throughout the state. Environmental conditions, precipitation, soil characteristics, and management practices can influence wheat productivity across different geographical regions.
+
+This report examines county-level winter wheat yields in Colorado for the 2025 growing season using data obtained from the United States Department of Agriculture National Agricultural Statistics Service (USDA NASS).
+
+## Research Objectives
+
+- Evaluate the distribution of winter wheat yields across Colorado.
+- Identify counties with the highest and lowest reported yields.
+- Compare winter wheat yields across agricultural districts.
+- Visualize geographical variation in wheat productivity.
+- Demonstrate reproducible statistical and geospatial analysis using R.
+
+# Data Sources and Methodology
+
+Winter wheat yield data were obtained from the USDA National Agricultural Statistics Service (NASS) Quick Stats database. Yield measurements are reported in bushels per acre (bu/ac).
+
+Colorado county boundaries will be obtained from the United States Census Bureau using the `tigris` package.
+
+## Data Import and Cleaning
+
+The original dataset was filtered to remove aggregated county observations and retain variables relevant to the analysis.
+
+```{r data-preparation}
+wheat_raw <- read.csv("data/colorado_wheat_yield_2025.csv")
+
+wheat_data <- wheat_raw %>%
+  filter(County != "OTHER COUNTIES") %>%
+  transmute(
+    County = County,
+    District = Ag.District,
+    Yield = Value,
+    CV = CV....
+  ) %>%
+  filter(!is.na(Yield))
+
+head(wheat_data)
+```
+
+# Statistical Analysis
+
+## Descriptive Statistics
+
+Descriptive statistics were calculated to evaluate the central tendency, variability, and distribution of reported winter wheat yields across Colorado counties.
+
+```{r descriptive-statistics}
+yield_summary <- wheat_data %>%
+  summarise(
+    Counties = n(),
+    Mean = mean(Yield),
+    Median = median(Yield),
+    SD = sd(Yield),
+    Minimum = min(Yield),
+    Maximum = max(Yield),
+    Range = max(Yield) - min(Yield)
+  )
+
+knitr::kable(
+  yield_summary,
+  digits = 2,
+  caption = "Table 1. Descriptive statistics of Colorado winter wheat yields (bu/ac)."
+) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    full_width = FALSE
+  )
+```
+
+## County Yield Rankings
+
+Counties were ranked from highest to lowest reported winter wheat yield to identify geographical differences in productivity.
+
+```{r county-rankings}
+county_rankings <- wheat_data %>%
+  arrange(desc(Yield)) %>%
+  mutate(Rank = row_number()) %>%
+  select(Rank, County, District, Yield, CV)
+
+knitr::kable(
+  county_rankings,
+  digits = 2,
+  caption = "Table 2. Colorado county winter wheat yield rankings.",
+  col.names = c(
+    "Rank",
+    "County",
+    "Agricultural District",
+    "Yield (bu/ac)",
+    "CV (%)"
+  )
+) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    full_width = FALSE
+  )
+```
+
+## County-Level Yield Comparison
+
+A horizontal bar graph was created to compare reported winter wheat yields among Colorado counties. The dashed line represents the unweighted mean yield across reporting counties.
+
+```{r county-yield-graph, fig.cap="Winter wheat yields by Colorado county in 2025."}
+ggplot(
+  wheat_data,
+  aes(
+    x = reorder(County, Yield),
+    y = Yield,
+    fill = Yield
+  )
+) +
+  geom_col() +
+  geom_hline(
+    yintercept = mean(wheat_data$Yield),
+    linetype = "dashed",
+    color = "red",
+    linewidth = 0.8
+  ) +
+  coord_flip() +
+  scale_fill_viridis_c(option = "C") +
+  labs(
+    title = "Colorado Winter Wheat Yields",
+    subtitle = "2025 USDA NASS County-Level Data",
+    x = "County",
+    y = "Yield (bu/ac)",
+    fill = "Yield",
+    caption = "Source: USDA NASS Quick Stats"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+# Geospatial Analysis
+
+## Spatial Distribution of Winter Wheat Yields
+
+County boundaries were obtained from the United States Census Bureau using the `tigris` package. County-level winter wheat yield data were joined to the spatial boundaries to visualize geographical differences in productivity.
+
+```{r spatial-data}
+colorado_counties <- tigris::counties(
+  state = "CO",
+  cb = TRUE,
+  year = 2025
+)
+
+colorado_counties <- colorado_counties %>%
+  mutate(County = toupper(NAME))
+
+wheat_map <- colorado_counties %>%
+  left_join(wheat_data, by = "County")
+```
+
+```{r spatial-map, fig.cap="Geographical distribution of Colorado winter wheat yields in 2025."}
+ggplot(wheat_map) +
+  geom_sf(
+    aes(fill = Yield),
+    color = "white",
+    linewidth = 0.3
+  ) +
+  scale_fill_viridis_c(
+    option = "C",
+    na.value = "grey85",
+    name = "Yield (bu/ac)"
+  ) +
+  labs(
+    title = "Colorado Winter Wheat Yields: 2025",
+    subtitle = "County-Level Geospatial Analysis",
+    caption = "Sources: USDA NASS and US Census Bureau. Grey indicates no individual county yield in the dataset."
+  ) +
+  theme_void() +
+  theme(
+    plot.title = element_text(
+      size = 18,
+      face = "bold"
+    ),
+    plot.subtitle = element_text(size = 12),
+    legend.position = "right"
+  )
+```
+
+# Interactive Data Visualization
+
+## Interactive County Yield Comparison
+
+The interactive graph allows readers to explore county-level winter wheat yields, agricultural districts, and coefficients of variation by hovering over individual bars.
+
+```{r interactive-yield}
+interactive_plot <- ggplot(
+  wheat_data,
+  aes(
+    x = reorder(County, Yield),
+    y = Yield,
+    fill = Yield,
+    text = paste0(
+      "County: ", County,
+      "<br>District: ", District,
+      "<br>Yield: ", Yield, " bu/ac",
+      "<br>CV: ", CV, "%"
+    )
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_viridis_c(option = "C") +
+  labs(
+    title = "Interactive Colorado Wheat Yield Comparison",
+    x = "County",
+    y = "Yield (bu/ac)",
+    fill = "Yield"
+  ) +
+  theme_minimal()
+
+plotly::ggplotly(interactive_plot, tooltip = "text")
+```
+
+## Interactive County Yield Table
+
+The interactive table allows readers to search, filter, and sort county-level winter wheat yield estimates.
+
+```{r interactive-table}
+DT::datatable(
+  county_rankings,
+  rownames = FALSE,
+  filter = "top",
+  colnames = c(
+    "Rank",
+    "County",
+    "Agricultural District",
+    "Yield (bu/ac)",
+    "CV (%)"
+  ),
+  options = list(
+    pageLength = 10,
+    autoWidth = TRUE
+  )
+)
+```
+
+# Results and Discussion
+
+## County-Level Yield Performance
+
+A total of `r nrow(wheat_data)` Colorado counties were included in the analysis. The unweighted mean winter wheat yield was `r round(mean(wheat_data$Yield), 2)` bushels per acre, while the median yield was `r round(median(wheat_data$Yield), 2)` bushels per acre.
+
+The highest reported winter wheat yield occurred in `r tools::toTitleCase(tolower(county_rankings$County[1]))` County, with a yield of `r max(wheat_data$Yield)` bushels per acre. The lowest reported yield occurred in `r tools::toTitleCase(tolower(county_rankings$County[nrow(county_rankings)]))` County, with a yield of `r min(wheat_data$Yield)` bushels per acre.
+
+The difference between the highest and lowest reported county yields was `r round(max(wheat_data$Yield) - min(wheat_data$Yield), 2)` bushels per acre, demonstrating variability in winter wheat productivity across Colorado.
+
+## Geographical Variation
+
+The geospatial analysis illustrates differences in reported winter wheat productivity across Colorado. These differences may be influenced by precipitation, temperature, soil characteristics, irrigation availability, cultivar selection, and agricultural management practices.
+
+However, additional environmental and management data would be required to determine which factors contributed most strongly to the observed differences.
+
+## Agricultural District Performance
+
+```{r district-results}
+district_summary <- wheat_data %>%
+  group_by(District) %>%
+  summarise(
+    Counties = n(),
+    Mean_Yield = mean(Yield),
+    Minimum = min(Yield),
+    Maximum = max(Yield),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Mean_Yield))
+
+knitr::kable(
+  district_summary,
+  digits = 2,
+  caption = "Table 3. Winter wheat yield comparison by agricultural district."
+) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    full_width = FALSE
+  )
+```
+
+Agricultural district comparisons provide additional insight into regional differences in winter wheat productivity. District averages were calculated using the reported county yields and were not weighted by harvested acreage.
+
+## Limitations
+
+This analysis was limited to counties with individually reported winter wheat yield estimates for the 2025 growing season. Counties without individual yield estimates were displayed in grey on the geospatial map.
+
+Additionally, the analysis did not incorporate precipitation, soil properties, irrigation status, harvested acreage, or wheat variety information. Therefore, the observed differences cannot be attributed to specific environmental or management factors.
+
+# Conclusion
+
+This project evaluated the statistical and geographical distribution of winter wheat yields across 17 Colorado counties during the 2025 growing season.
+
+The Southwest agricultural district had the highest unweighted mean yield at 60.45 bushels per acre, while the Southeast district had the lowest at 33.10 bushels per acre. However, the Southwest district contained only two reporting counties, limiting the representativeness of its average.
+
+The combination of descriptive statistics, geospatial mapping, and interactive visualizations demonstrated the usefulness of R for evaluating agricultural productivity and identifying regional differences.
+
+Future research could incorporate precipitation, temperature, soil characteristics, irrigation practices, and wheat variety information to better understand the factors influencing winter wheat productivity across Colorado.
+
+# References
+
+- United States Department of Agriculture, National Agricultural Statistics Service (USDA NASS). 2025. Winter Wheat County-Level Yield Data. [Quick Stats Database](https://quickstats.nass.usda.gov/).
+
+- United States Census Bureau. 2025. [Cartographic Boundary Files](https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html).
+
+- R Core Team. [R: A Language and Environment for Statistical Computing](https://www.r-project.org/).
+
+- R packages used: tidyverse, sf, tigris, viridis, plotly, DT, knitr, rmarkdown, and kableExtra.
+
